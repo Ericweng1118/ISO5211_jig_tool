@@ -1,0 +1,275 @@
+# -*- coding: utf-8 -*-
+# ISO 5211 法蘭量測治具（三件組）FreeCAD 巨集
+#
+# 用法：FreeCAD > 巨集 > 巨集... > 選這個檔案 > 執行
+#      （或把檔案拖進 FreeCAD 視窗）
+# 產出：在本檔案同資料夾下建立 ISO5211_jig_output/，內含
+#      ISO5211_jig.FCStd 與每個零件的 STL（已是建議列印方向）
+#
+# 零件：
+#   1. pcd_bar_small   PCD 孔距尺（小）：F03 36 / F04 42 / F05 50 / F07 70
+#   2. pcd_bar_large   PCD 孔距尺（大）：F10 102 / F12 125 / F14 140
+#   3. cone_pin        錐形定位銷（印 2 支），插進螺孔自動對中
+#   4. thread_gauge    階梯螺紋規：M5 / M6 / M8 / M10 / M12 / M16
+#   5. stem_comb       軸頭寬度梳規：方軸與雙平面（DD）通用
+#   6. depth_ruler     軸長深度尺（立柱刻度）
+#   7. depth_cursor    深度尺游標（套在立柱上）
+#
+# 所有尺寸單位 mm。下方「參數」可依你的印表機調整。
+# 授權：MIT
+
+import os
+import FreeCAD
+import Part
+from FreeCAD import Vector
+
+# ---------------------------------------------------------------- 參數
+HOLE_CLR = 0.3      # 圓孔放大量（FDM 孔通常印小）
+SLOT_CLR = 0.3      # 梳規槽寬放大量
+FIT_CLR = 0.4       # 游標套立柱的單邊間隙
+ENGRAVE = 0.6       # 刻字/刻線深度
+
+# PCD 孔距尺
+PCD_SMALL_POS = [("F03", 36), ("F05", 50)]      # 基準孔右側
+PCD_SMALL_NEG = [("F04", 42), ("F07", 70)]      # 基準孔左側
+PCD_LARGE = [("F10", 102), ("F12", 125), ("F14", 140)]
+BAR_W = 26.0
+BAR_T = 6.0
+BAR_HOLE_Y = 8.0
+PIN_SHANK_D = 8.0
+
+# 錐形定位銷
+CONE_TIP_D = 3.0     # 可進 M5 螺孔（小徑約 4.2）
+CONE_MAX_D = 19.0    # 大於 M16 通孔（約 17.5）
+SHANK_LEN = 15.0
+PIN_RISE = 35.0      # 錐尖到孔距尺底面的墊高，讓尺跨過閥軸（軸頭比這高就加大）
+RISE_D = 12.0
+
+# 階梯螺紋規：每階直徑 = 螺紋小徑 - 約 0.2（能插進螺紋孔的最大一階即為規格）
+THREAD_STEPS = [("5", 4.0), ("6", 4.8), ("8", 6.6), ("10", 8.3), ("12", 10.0), ("16", 13.8)]
+STEP_LEN = 6.0
+
+# 軸頭寬度梳規（方軸對邊或雙平面寬度）
+COMB_ROW_A = [9, 11, 14, 16, 17, 19]
+COMB_ROW_B = [20, 22, 27, 28, 36]
+SLOT_DEPTH = 16.0
+COMB_T = 4.0
+COMB_RIB = 6.0
+
+# 深度尺
+RULER_H = 80.0
+RULER_MAX_MM = 75
+POST_X, POST_Y = 10.0, 14.0
+FOOT_T = 3.0
+
+
+# ---------------------------------------------------------------- 七段式刻字（不需字型檔）
+SEGS = {
+    "0": "abcdef", "1": "bc", "2": "abdeg", "3": "abcdg", "4": "bcfg",
+    "5": "acdfg", "6": "acdefg", "7": "abc", "8": "abcdefg", "9": "abcdfg",
+    "F": "aefg", "-": "g", " ": "",
+}
+
+
+def _seg_rects(ch, h):
+    """回傳 (u, v, du, dv) 列表，u 向右、v 向上，原點在字左下。"""
+    w, t = 0.6 * h, 0.16 * h
+    r = {
+        "a": (0, h - t, w, t), "b": (w - t, h / 2, t, h / 2), "c": (w - t, 0, t, h / 2),
+        "d": (0, 0, w, t), "e": (0, 0, t, h / 2), "f": (0, h / 2, t, h / 2),
+        "g": (0, h / 2 - t / 2, w, t),
+    }
+    return [r[s] for s in SEGS[ch]]
+
+
+def text_width(s, h):
+    return len(s) * 0.6 * h + (len(s) - 1) * 0.2 * h
+
+
+def engrave_text(s, h, plane, u0, v0, face, depth=ENGRAVE, center=True):
+    """產生刻字切除體。
+    plane='xy'：刻在 z=face 的上表面，u=x, v=y
+    plane='yz'：刻在 x=face 的 +x 側面，u=y, v=z
+    u0, v0 為文字中心（center=True）或左下角。"""
+    if center:
+        u0 -= text_width(s, h) / 2
+        v0 -= h / 2
+    boxes = []
+    eps = 0.05
+    for i, ch in enumerate(s):
+        cu = u0 + i * 0.8 * h
+        for (u, v, du, dv) in _seg_rects(ch, h):
+            if plane == "xy":
+                boxes.append(Part.makeBox(du, dv, depth + eps, Vector(cu + u, v0 + v, face - depth)))
+            else:
+                boxes.append(Part.makeBox(depth + eps, du, dv, Vector(face - depth, cu + u, v0 + v)))
+    return boxes
+
+
+def fuse_all(shapes):
+    if len(shapes) == 1:
+        return shapes[0]
+    return shapes[0].multiFuse(shapes[1:]).removeSplitter()
+
+
+def cut_all(base, cutters):
+    if not cutters:
+        return base
+    return base.cut(fuse_all(cutters))
+
+
+# ---------------------------------------------------------------- 零件
+def make_pcd_bar(pos_list, neg_list):
+    xs = [p for _, p in pos_list] + [-p for _, p in neg_list] + [0]
+    x0, x1 = min(xs) - 10, max(xs) + 10
+    bar = Part.makeBox(x1 - x0, BAR_W, BAR_T, Vector(x0, 0, 0))
+    r = (PIN_SHANK_D + HOLE_CLR) / 2
+    cutters = []
+    labels = [("0", 0)] + list(pos_list) + [(n, -p) for n, p in neg_list]
+    for name, x in labels:
+        cutters.append(Part.makeCylinder(r, BAR_T + 2, Vector(x, BAR_HOLE_Y, -1)))
+        cutters += engrave_text(name, 5.0, "xy", x, BAR_HOLE_Y + 11.0, BAR_T)
+    return cut_all(bar, cutters)
+
+
+def make_cone_pin():
+    """使用方向：尖端朝下(z=0)。回傳列印方向（柄朝下）。"""
+    rt, rm, rs = CONE_TIP_D / 2, CONE_MAX_D / 2, PIN_SHANK_D / 2
+    h1 = rm - rt                 # 45° 錐
+    h2 = rm - rs                 # 45° 上錐（孔距尺坐在這裡，自動對中）
+    rr = RISE_D / 2
+    lower = Part.makeCone(rt, rm, h1, Vector(0, 0, 0))
+    neck = Part.makeCone(rm, rr, rm - rr, Vector(0, 0, h1))           # 45° 收到墊高柱
+    z = h1 + (rm - rr)
+    rise = Part.makeCylinder(rr, PIN_RISE, Vector(0, 0, z))
+    z += PIN_RISE
+    seat = Part.makeCone(rm, rs, h2, Vector(0, 0, z))                 # 45° 座錐（孔距尺坐在這裡，自動對中）
+    flare = Part.makeCone(rr, rm, rm - rr, Vector(0, 0, z - (rm - rr)))  # 墊高柱往上擴到座錐
+    shank = Part.makeCylinder(rs, SHANK_LEN, Vector(0, 0, z + h2))
+    total = z + h2 + SHANK_LEN
+    pin = fuse_all([lower, neck, rise, flare, seat, shank])
+    pin.rotate(Vector(0, 0, 0), Vector(1, 0, 0), 180)
+    pin.translate(Vector(0, 0, total))
+    return pin
+
+
+def make_thread_gauge():
+    tag_l, tag_w, tag_t = 72.0, 18.0, 4.0
+    cx, cy = 10.0, tag_w / 2
+    tag = Part.makeBox(tag_l, tag_w, tag_t, Vector(0, 0, 0))
+    parts = [tag]
+    z = tag_t
+    for _, d in reversed(THREAD_STEPS):        # 最大階在底部
+        parts.append(Part.makeCylinder(d / 2, STEP_LEN, Vector(cx, cy, z)))
+        z += STEP_LEN
+    g = fuse_all(parts)
+    label = " ".join(n for n, _ in THREAD_STEPS)   # 由尖端到底部
+    cut = engrave_text(label, 4.0, "xy", 20.0, cy - 2.0, tag_t, center=False)
+    return cut_all(g, cut)
+
+
+def _comb_row_width(row):
+    return sum(w + SLOT_CLR for w in row) + COMB_RIB * (len(row) + 1)
+
+
+def make_stem_comb():
+    band = 7.0
+    H = SLOT_DEPTH * 2 + band * 2 + 4
+    L = max(_comb_row_width(COMB_ROW_A), _comb_row_width(COMB_ROW_B))
+    plate = Part.makeBox(L, H, COMB_T, Vector(0, 0, 0))
+    cutters = []
+    for row, y_slot, y_lbl in ((COMB_ROW_A, -1, SLOT_DEPTH + band / 2 + 0.5),
+                               (COMB_ROW_B, H - SLOT_DEPTH, H - SLOT_DEPTH - band / 2 - 0.5)):
+        x = (L - _comb_row_width(row)) / 2 + COMB_RIB
+        for w in row:
+            sw = w + SLOT_CLR
+            cutters.append(Part.makeBox(sw, SLOT_DEPTH + 1, COMB_T + 2, Vector(x, y_slot, -1)))
+            cutters += engrave_text(str(w), 4.5, "xy", x + sw / 2, y_lbl, COMB_T)
+            x += sw + COMB_RIB
+    return cut_all(plate, cutters)
+
+
+def make_depth_ruler():
+    foot = Part.makeBox(40.0, 40.0, FOOT_T, Vector(-15.0, 0, 0))
+    post = Part.makeBox(POST_X, POST_Y, RULER_H, Vector(0, 0, 0))
+    body = fuse_all([foot, post])
+    cutters = []
+    for mm in range(int(FOOT_T) + 2, RULER_MAX_MM + 1):
+        ln = 5.0 if mm % 10 == 0 else (3.5 if mm % 5 == 0 else 2.0)
+        cutters.append(Part.makeBox(ENGRAVE + 0.05, ln, 0.5, Vector(POST_X - ENGRAVE, 0, mm - 0.25)))
+        if mm % 10 == 0:
+            cutters += engrave_text(str(mm), 3.5, "yz", 9.5, mm, POST_X)
+    return cut_all(body, cutters)
+
+
+def make_depth_cursor():
+    wall, h = 2.5, 10.0
+    ix, iy = POST_X + 2 * FIT_CLR, POST_Y + 2 * FIT_CLR
+    ring = Part.makeBox(ix + 2 * wall, iy + 2 * wall, h, Vector(-wall, -wall, 0))
+    arm = Part.makeBox(ix + 2 * wall, 32.0, 4.0, Vector(-wall, -wall - 32.0 + 0.01, 0))
+    c = fuse_all([ring, arm])
+    return c.cut(Part.makeBox(ix, iy, h + 2, Vector(0, 0, -1)))
+
+
+PARTS = [
+    ("pcd_bar_small", lambda: make_pcd_bar(PCD_SMALL_POS, PCD_SMALL_NEG)),
+    ("pcd_bar_large", lambda: make_pcd_bar(PCD_LARGE, [])),
+    ("cone_pin", make_cone_pin),
+    ("thread_gauge", make_thread_gauge),
+    ("stem_comb", make_stem_comb),
+    ("depth_ruler", make_depth_ruler),
+    ("depth_cursor", make_depth_cursor),
+]
+
+
+def export_stl(shape, path):
+    try:
+        import MeshPart
+        mesh = MeshPart.meshFromShape(Shape=shape, LinearDeflection=0.02,
+                                      AngularDeflection=0.2, Relative=False)
+        mesh.write(path)
+    except ImportError:
+        shape.exportStl(path)
+
+
+def output_dir():
+    try:
+        base = os.path.dirname(os.path.abspath(__file__))
+    except NameError:
+        base = os.path.expanduser("~")
+    d = os.path.join(base, "ISO5211_jig_output")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def main(out=None):
+    out = out or output_dir()
+    doc = None
+    if getattr(FreeCAD, "GuiUp", False) or hasattr(FreeCAD, "newDocument"):
+        doc = FreeCAD.newDocument("ISO5211_jig")
+    shapes = {}
+    y_off = 0.0
+    for name, fn in PARTS:
+        s = fn()
+        if not s.isValid():
+            FreeCAD.Console.PrintWarning("警告：%s 幾何無效\n" % name)
+        shapes[name] = s
+        export_stl(s, os.path.join(out, name + ".stl"))
+        if doc is not None:
+            obj = doc.addObject("Part::Feature", name)
+            obj.Shape = s
+            obj.Placement.Base = Vector(0, y_off, 0)
+            y_off += s.BoundBox.YLength + 15
+    if doc is not None:
+        doc.recompute()
+        doc.saveAs(os.path.join(out, "ISO5211_jig.FCStd"))
+        if getattr(FreeCAD, "GuiUp", False):
+            import FreeCADGui
+            FreeCADGui.SendMsgToActiveView("ViewFit")
+            FreeCADGui.activeDocument().activeView().viewIsometric()
+    FreeCAD.Console.PrintMessage("ISO 5211 治具已輸出到：%s\n" % out)
+    return shapes
+
+
+if not os.environ.get("ISO5211_NO_AUTORUN"):
+    main()
