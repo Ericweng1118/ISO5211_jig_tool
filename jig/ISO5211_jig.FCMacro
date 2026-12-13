@@ -14,6 +14,8 @@
 #   5. stem_comb       軸頭寬度梳規：方軸與雙平面（DD）通用
 #   6. depth_ruler     軸長深度尺（立柱刻度）
 #   7. depth_cursor    深度尺游標（套在立柱上）
+#   8. depth_probe     方孔深度探針（扁條刻度，量執行器方孔深）
+#   9. probe_bridge    探針跨橋（平放在執行器法蘭面上，在上表面讀數）
 #
 # 所有尺寸單位 mm。下方「參數」可依你的印表機調整。
 # 授權：MIT
@@ -61,6 +63,12 @@ RULER_H = 80.0
 RULER_MAX_MM = 75
 POST_X, POST_Y = 10.0, 14.0
 FOOT_T = 3.0
+
+# 方孔深度探針與跨橋
+PROBE_W, PROBE_T = 8.0, 4.0     # 探針截面（可進 9 方孔）
+PROBE_MAX_MM = 60               # 最大可量深度
+BRIDGE_L, BRIDGE_W, BRIDGE_T = 110.0, 20.0, 5.0
+PROBE_SLOT_CLR = 0.4            # 跨橋導槽的總間隙
 
 
 # ---------------------------------------------------------------- 七段式刻字（不需字型檔）
@@ -211,6 +219,34 @@ def make_depth_cursor():
     return c.cut(Part.makeBox(ix, iy, h + 2, Vector(0, 0, -1)))
 
 
+def make_depth_probe():
+    """扁條探針，沿 x 方向平放列印。x=0 為探針尖端。
+    刻度 d 位於距尖端 BRIDGE_T + d 處：探針頂到孔底時，跨橋上表面對到的刻度就是孔深。"""
+    handle = 12.0
+    L = BRIDGE_T + PROBE_MAX_MM + 4.0 + handle
+    bar = Part.makeBox(L, PROBE_W, PROBE_T, Vector(0, 0, 0))
+    head = Part.makeBox(handle, PROBE_W + 8.0, PROBE_T, Vector(L - handle, -4.0, 0))
+    body = fuse_all([bar, head])
+    cutters = []
+    for mm in range(0, PROBE_MAX_MM + 1):
+        x = BRIDGE_T + mm
+        ln = 3.2 if mm % 10 == 0 else (2.5 if mm % 5 == 0 else 1.5)
+        cutters.append(Part.makeBox(0.5, ln, ENGRAVE + 0.05, Vector(x - 0.25, -0.01, PROBE_T - ENGRAVE)))
+        if mm % 10 == 0:
+            cutters += engrave_text(str(mm), 3.5, "xy", x, 5.6, PROBE_T)
+    return cut_all(body, cutters)
+
+
+def make_probe_bridge():
+    br = Part.makeBox(BRIDGE_L, BRIDGE_W, BRIDGE_T, Vector(-BRIDGE_L / 2, -BRIDGE_W / 2, 0))
+    sw, st = PROBE_W + PROBE_SLOT_CLR, PROBE_T + PROBE_SLOT_CLR
+    slot = Part.makeBox(sw, st, BRIDGE_T + 2, Vector(-sw / 2, -st / 2, -1))
+    # 讀數基準線：在導槽兩側刻短線
+    marks = [Part.makeBox(0.6, 3.0, ENGRAVE + 0.05, Vector(-0.3, st / 2 + 1.0, BRIDGE_T - ENGRAVE)),
+             Part.makeBox(0.6, 3.0, ENGRAVE + 0.05, Vector(-0.3, -st / 2 - 4.0, BRIDGE_T - ENGRAVE))]
+    return cut_all(br, [slot] + marks)
+
+
 PARTS = [
     ("pcd_bar_small", lambda: make_pcd_bar(PCD_SMALL_POS, PCD_SMALL_NEG)),
     ("pcd_bar_large", lambda: make_pcd_bar(PCD_LARGE, [])),
@@ -219,6 +255,8 @@ PARTS = [
     ("stem_comb", make_stem_comb),
     ("depth_ruler", make_depth_ruler),
     ("depth_cursor", make_depth_cursor),
+    ("depth_probe", make_depth_probe),
+    ("probe_bridge", make_probe_bridge),
 ]
 
 
