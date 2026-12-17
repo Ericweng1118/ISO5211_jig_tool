@@ -16,6 +16,10 @@
 #   7. depth_cursor    深度尺游標（套在立柱上）
 #   8. depth_probe     方孔深度探針（扁條刻度，量執行器方孔深）
 #   9. probe_bridge    探針跨橋（平放在執行器法蘭面上，在上表面讀數）
+#  10. through_gauge   通孔階梯規：M5 / M6 / M8 / M10 / M12 / M16 的通孔（握把有圓孔做區別）
+#  11. hole_rule       孔距滑尺：任意兩孔中心距（H、J、PCD），0–200 mm 外緣直尺
+#  12. taper_gauge     楔形量規：圓軸徑 øP、平口寬 M、壓蓋寬等 6–42 mm
+#  13. r_gauge         R 規：凹弧 R5–R30，量壓蓋兩端、頂座圓角
 #
 # 所有尺寸單位 mm。下方「參數」可依你的印表機調整。
 # 授權：MIT
@@ -52,6 +56,24 @@ PIN_BRIM_T = 0.4
 # 階梯螺紋規：每階直徑 = 螺紋小徑 - 約 0.2（能插進螺紋孔的最大一階即為規格）
 THREAD_STEPS = [("5", 4.0), ("6", 4.8), ("8", 6.6), ("10", 8.3), ("12", 10.0), ("16", 13.8)]
 STEP_LEN = 6.0
+# 通孔階梯規：每階 = ISO 273 中等級間隙孔 - 0.2
+THROUGH_STEPS = [("5", 5.3), ("6", 6.4), ("8", 8.8), ("10", 10.8), ("12", 13.3), ("16", 17.3)]
+
+# 孔距滑尺
+RULE_L, RULE_W, RULE_T = 205.0, 36.0, 6.0
+RULE_SLOT_START, RULE_SLOT_END = 18.0, 182.0   # 滑槽範圍（距固定孔中心）
+
+# 楔形量規：開口端最寬，往內收窄
+TAPER_MAX, TAPER_MIN = 42.0, 6.0
+TAPER_LEN = 144.0               # 斜率 (42-6)/144 = 0.25 mm 寬 / mm 長
+TAPER_CLR = 0.3
+TAPER_T = 5.0
+
+# R 規：兩排凹弧
+R_ROW_A = [5, 6, 8, 10, 12, 15, 25]
+R_ROW_B = [18, 20, 22, 30]
+R_DEPTH = 0.3                  # 弧深 = 0.3R（約 91° 圓弧）
+R_T = 3.0
 
 # 軸頭寬度梳規（方軸對邊或雙平面寬度）
 COMB_ROW_A = [9, 11, 14, 16, 17, 19]
@@ -165,19 +187,114 @@ def make_cone_pin():
     return pin
 
 
-def make_thread_gauge():
-    tag_l, tag_w, tag_t = 72.0, 18.0, 4.0
+def make_thread_gauge(steps=None, mark_hole=False):
+    steps = steps or THREAD_STEPS
+    tag_l, tag_w, tag_t = 76.0, 20.0, 4.0
     cx, cy = 10.0, tag_w / 2
     tag = Part.makeBox(tag_l, tag_w, tag_t, Vector(0, 0, 0))
     parts = [tag]
     z = tag_t
-    for _, d in reversed(THREAD_STEPS):        # 最大階在底部
+    for _, d in reversed(steps):        # 最大階在底部
         parts.append(Part.makeCylinder(d / 2, STEP_LEN, Vector(cx, cy, z)))
         z += STEP_LEN
     g = fuse_all(parts)
-    label = " ".join(n for n, _ in THREAD_STEPS)   # 由尖端到底部
-    cut = engrave_text(label, 4.0, "xy", 20.0, cy - 2.0, tag_t, center=False)
+    label = " ".join(n for n, _ in steps)   # 由尖端到底部
+    cut = engrave_text(label, 4.0, "xy", 21.0, cy - 2.0, tag_t, center=False)
+    if mark_hole:   # 通孔規：握把尾端開一個 Ø6 圓孔做區別
+        cut.append(Part.makeCylinder(3.0, tag_t + 2, Vector(tag_l - 6.0, cy, -1)))
     return cut_all(g, cut)
+
+
+def _ticks_x(x0, x1, y_edge, direction, top, every_label=10, label_off=6.0, label_h=3.5, offset=0.0):
+    """沿 x 方向的 mm 刻度。y_edge 為刻線起點的邊，direction=+1 往 +y 長、-1 往 -y 長。
+    刻度數值 = (x - x0) + offset。"""
+    cs = []
+    n = int(round(x1 - x0))
+    for i in range(0, n + 1):
+        x = x0 + i
+        v = i + offset
+        ln = 4.0 if v % 10 == 0 else (2.8 if v % 5 == 0 else 1.6)
+        y = y_edge if direction > 0 else y_edge - ln
+        cs.append(Part.makeBox(0.5, ln, ENGRAVE + 0.05, Vector(x - 0.25, y, top - ENGRAVE)))
+        if v % every_label == 0:
+            cs += engrave_text(str(int(v)), label_h, "xy", x, y_edge + direction * label_off, top)
+    return cs
+
+
+def make_hole_rule():
+    """固定孔在 x=0，另一支錐銷在滑槽中移動，讀滑槽旁刻度 = 兩孔中心距。"""
+    x0 = -12.0
+    bar = Part.makeBox(RULE_L, RULE_W, RULE_T, Vector(x0, 0, 0))
+    cy = 16.0
+    r = (PIN_SHANK_D + HOLE_CLR) / 2
+    cut = [Part.makeCylinder(r, RULE_T + 2, Vector(0, cy, -1))]
+    sl = RULE_SLOT_END - RULE_SLOT_START
+    cut.append(Part.makeBox(sl, 2 * r, RULE_T + 2, Vector(RULE_SLOT_START, cy - r, -1)))
+    cut.append(Part.makeCylinder(r, RULE_T + 2, Vector(RULE_SLOT_START, cy, -1)))
+    cut.append(Part.makeCylinder(r, RULE_T + 2, Vector(RULE_SLOT_END, cy, -1)))
+    # 滑槽上緣刻度（中心距），起點取整 20
+    cut += _ticks_x(20.0, RULE_SLOT_END - 2, cy + r + 0.3, +1, RULE_T, offset=20.0, label_off=7.5)
+    # 下緣直尺 0–190（量外形尺寸，0 在尺的左端）
+    cut += _ticks_x(x0 + 3.0, x0 + 3.0 + 190, 0.0, +1, RULE_T, offset=0.0, label_off=6.5, label_h=3.0)
+    return cut_all(bar, cut)
+
+
+def make_taper_gauge():
+    """V 形槽，x=0 為開口端（最寬）。刻度位置已換算成實際寬度。"""
+    import math
+    L = TAPER_LEN + 14.0
+    W = TAPER_MAX + 30.0
+    cy = W / 2
+    plate = Part.makeBox(L, W, TAPER_T, Vector(0, 0, 0))
+    k = (TAPER_MAX - TAPER_MIN) / TAPER_LEN        # 寬度變化率
+    cosa = math.cos(math.atan(k / 2))
+    def half(x):
+        return (TAPER_MAX + TAPER_CLR - k * x) / 2
+    # 用細長方塊疊出楔形槽（每 1 mm 一段，誤差 < 0.13 mm）
+    cut = []
+    for i in range(int(TAPER_LEN)):
+        h = half(i + 1)
+        cut.append(Part.makeBox(1.02, 2 * h, TAPER_T + 2, Vector(i - 0.01, cy - h, -1)))
+    cut.append(Part.makeBox(2.0, TAPER_MAX + TAPER_CLR, TAPER_T + 2, Vector(-1.0, cy - half(0), -1)))
+    # 刻度：寬度 w 的圓軸，中心落在 x = (TAPER_MAX - w/cosa) / k
+    for w in range(int(TAPER_MIN), int(TAPER_MAX) + 1):
+        x = (TAPER_MAX - w / cosa) / k
+        if x < 1 or x > TAPER_LEN - 1:
+            continue
+        ln = 4.0 if w % 5 == 0 else 2.2
+        for side in (+1, -1):
+            ye = cy + side * (half(x) + 0.4)
+            y = ye if side > 0 else ye - ln
+            cut.append(Part.makeBox(0.5, ln, ENGRAVE + 0.05, Vector(x - 0.25, y, TAPER_T - ENGRAVE)))
+        if w % 5 == 0:
+            cut += engrave_text(str(w), 3.5, "xy", x, cy + half(x) + 7.5, TAPER_T)
+    return cut_all(plate, cut)
+
+
+def make_r_gauge():
+    """兩長邊各一排凹弧，弧深 R_DEPTH*R，放在凸出的圓角上看是否完全貼合。"""
+    gap = 7.0
+    def chord(R):
+        d = R_DEPTH * R
+        return 2 * (R * R - (R - d) ** 2) ** 0.5
+    def row_len(row):
+        return sum(chord(R) for R in row) + gap * (len(row) + 1)
+    L = max(row_len(R_ROW_A), row_len(R_ROW_B))
+    W = R_DEPTH * (max(R_ROW_B) + max(R_ROW_A)) + 24.0
+    plate = Part.makeBox(L, W, R_T, Vector(0, 0, 0))
+    cut = []
+    for row, edge, sgn in ((R_ROW_A, 0.0, -1), (R_ROW_B, W, +1)):
+        x = (L - row_len(row)) / 2 + gap
+        for R in row:
+            c = chord(R)
+            cxp = x + c / 2
+            d = R_DEPTH * R
+            cyc = edge + sgn * (R - d)
+            cut.append(Part.makeCylinder(R, R_T + 2, Vector(cxp, cyc, -1)))
+            ylab = edge - sgn * (d + 5.0)
+            cut += engrave_text(str(R), 4.0, "xy", cxp, ylab, R_T)
+            x += c + gap
+    return cut_all(plate, cut)
 
 
 def _comb_row_width(row):
@@ -261,6 +378,10 @@ PARTS = [
     ("depth_cursor", make_depth_cursor),
     ("depth_probe", make_depth_probe),
     ("probe_bridge", make_probe_bridge),
+    ("through_gauge", lambda: make_thread_gauge(THROUGH_STEPS, mark_hole=True)),
+    ("hole_rule", make_hole_rule),
+    ("taper_gauge", make_taper_gauge),
+    ("r_gauge", make_r_gauge),
 ]
 
 
