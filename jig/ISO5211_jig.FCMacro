@@ -26,9 +26,9 @@ import Part
 from FreeCAD import Vector
 
 # ---------------------------------------------------------------- 參數
-HOLE_CLR = 0.3      # 圓孔放大量（FDM 孔通常印小）
-SLOT_CLR = 0.3      # 梳規槽寬放大量
-FIT_CLR = 0.4       # 游標套立柱的單邊間隙
+HOLE_CLR = 0.6      # 圓孔放大量（FDM 孔通常印小）
+SLOT_CLR = 0.5      # 梳規槽寬放大量（再大會分不出 16/17）
+FIT_CLR = 0.6       # 游標套立柱的單邊間隙
 ENGRAVE = 0.6       # 刻字/刻線深度
 
 # PCD 孔距尺
@@ -38,14 +38,16 @@ PCD_LARGE = [("F10", 102), ("F12", 125), ("F14", 140)]
 BAR_W = 26.0
 BAR_T = 6.0
 BAR_HOLE_Y = 8.0
-PIN_SHANK_D = 8.0
+PIN_SHANK_D = 10.0   # 加粗，列印時較不易被噴頭掃倒
 
 # 錐形定位銷
 CONE_TIP_D = 3.0     # 可進 M5 螺孔（小徑約 4.2）
 CONE_MAX_D = 19.0    # 大於 M16 通孔（約 17.5）
 SHANK_LEN = 15.0
 PIN_RISE = 35.0      # 錐尖到孔距尺底面的墊高，讓尺跨過閥軸（軸頭比這高就加大）
-RISE_D = 12.0
+RISE_D = 14.0
+PIN_BRIM_D = 40.0    # 錐銷底部一體成形的防倒底盤（印完剪掉）；設 0 取消
+PIN_BRIM_T = 0.4
 
 # 階梯螺紋規：每階直徑 = 螺紋小徑 - 約 0.2（能插進螺紋孔的最大一階即為規格）
 THREAD_STEPS = [("5", 4.0), ("6", 4.8), ("8", 6.6), ("10", 8.3), ("12", 10.0), ("16", 13.8)]
@@ -68,7 +70,7 @@ FOOT_T = 3.0
 PROBE_W, PROBE_T = 8.0, 4.0     # 探針截面（可進 9 方孔）
 PROBE_MAX_MM = 60               # 最大可量深度
 BRIDGE_L, BRIDGE_W, BRIDGE_T = 110.0, 20.0, 5.0
-PROBE_SLOT_CLR = 0.4            # 跨橋導槽的總間隙
+PROBE_SLOT_CLR = 1.2            # 跨橋導槽的總間隙（每邊 0.6）
 
 
 # ---------------------------------------------------------------- 七段式刻字（不需字型檔）
@@ -158,6 +160,8 @@ def make_cone_pin():
     pin = fuse_all([lower, neck, rise, flare, seat, shank])
     pin.rotate(Vector(0, 0, 0), Vector(1, 0, 0), 180)
     pin.translate(Vector(0, 0, total))
+    if PIN_BRIM_D > 0:
+        pin = pin.fuse(Part.makeCylinder(PIN_BRIM_D / 2, PIN_BRIM_T, Vector(0, 0, 0)))
     return pin
 
 
