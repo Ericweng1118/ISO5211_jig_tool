@@ -7,16 +7,18 @@
 #      ISO5211_jig.FCStd 與每個零件的 STL（已是建議列印方向）
 #
 # 零件：
-#   1. pcd_bar_small   PCD 孔距尺（小）：F03 36 / F04 42 / F05 50 / F07 70
-#   2. pcd_bar_large   PCD 孔距尺（大）：F10 102 / F12 125 / F14 140
+# 適用範圍：F07 / F10 / F12（PCD 70 / 102 / 125，螺絲 M8 / M10 / M12）
+#
+#   1. pcd_bar         PCD 孔距尺：F07 70 / F10 102 / F12 125
+#   2. （舊版的大小兩支孔距尺已合併成 pcd_bar）
 #   3. cone_pin        錐形定位銷（印 2 支），插進螺孔自動對中
-#   4. thread_gauge    階梯螺紋規：M5 / M6 / M8 / M10 / M12 / M16
+#   4. thread_gauge    階梯螺紋規：M8 / M10 / M12
 #   5. stem_comb       軸頭寬度梳規：方軸與雙平面（DD）通用
 #   6. depth_ruler     軸長深度尺（立柱刻度）
 #   7. depth_cursor    深度尺游標（套在立柱上）
 #   8. depth_probe     方孔深度探針（扁條刻度，量執行器方孔深）
 #   9. probe_bridge    探針跨橋（平放在執行器法蘭面上，在上表面讀數）
-#  10. through_gauge   通孔階梯規：M5 / M6 / M8 / M10 / M12 / M16 的通孔（握把有圓孔做區別）
+#  10. through_gauge   通孔階梯規：M8 / M10 / M12 的通孔（握把有圓孔做區別）
 #  11. hole_rule       孔距滑尺：任意兩孔中心距（H、J、PCD），0–200 mm 外緣直尺
 #  12. taper_gauge     楔形量規：圓軸徑 øP、平口寬 M、壓蓋寬等 6–42 mm
 #  13. r_gauge         R 規：凹弧 R5–R30，量壓蓋兩端、頂座圓角
@@ -36,17 +38,15 @@ FIT_CLR = 0.6       # 游標套立柱的單邊間隙
 ENGRAVE = 0.6       # 刻字/刻線深度
 
 # PCD 孔距尺
-PCD_SMALL_POS = [("F03", 36), ("F05", 50)]      # 基準孔右側
-PCD_SMALL_NEG = [("F04", 42), ("F07", 70)]      # 基準孔左側
-PCD_LARGE = [("F10", 102), ("F12", 125), ("F14", 140)]
+PCD_LIST = [("F07", 70), ("F10", 102), ("F12", 125)]   # 全部在基準孔同一側
 BAR_W = 26.0
 BAR_T = 6.0
 BAR_HOLE_Y = 8.0
 PIN_SHANK_D = 10.0   # 加粗，列印時較不易被噴頭掃倒
 
 # 錐形定位銷
-CONE_TIP_D = 3.0     # 可進 M5 螺孔（小徑約 4.2）
-CONE_MAX_D = 19.0    # 大於 M16 通孔（約 17.5）
+CONE_TIP_D = 5.0     # 可進 M8 螺孔（小徑約 6.6）
+CONE_MAX_D = 16.0    # 大於 M12 通孔（約 13.5）
 SHANK_LEN = 15.0
 PIN_RISE = 35.0      # 錐尖到孔距尺底面的墊高，讓尺跨過閥軸（軸頭比這高就加大）
 RISE_D = 14.0
@@ -54,10 +54,10 @@ PIN_BRIM_D = 40.0    # 錐銷底部一體成形的防倒底盤（印完剪掉）
 PIN_BRIM_T = 0.4
 
 # 階梯螺紋規：每階直徑 = 螺紋小徑 - 約 0.2（能插進螺紋孔的最大一階即為規格）
-THREAD_STEPS = [("5", 4.0), ("6", 4.8), ("8", 6.6), ("10", 8.3), ("12", 10.0), ("16", 13.8)]
+THREAD_STEPS = [("8", 6.6), ("10", 8.3), ("12", 10.0)]
 STEP_LEN = 6.0
 # 通孔階梯規：每階 = ISO 273 中等級間隙孔 - 0.2
-THROUGH_STEPS = [("5", 5.3), ("6", 6.4), ("8", 8.8), ("10", 10.8), ("12", 13.3), ("16", 17.3)]
+THROUGH_STEPS = [("8", 8.8), ("10", 10.8), ("12", 13.3)]
 
 # 孔距滑尺
 RULE_L, RULE_W, RULE_T = 205.0, 36.0, 6.0
@@ -76,8 +76,8 @@ R_DEPTH = 0.3                  # 弧深 = 0.3R（約 91° 圓弧）
 R_T = 3.0
 
 # 軸頭寬度梳規（方軸對邊或雙平面寬度）
-COMB_ROW_A = [9, 11, 14, 16, 17, 19]
-COMB_ROW_B = [20, 22, 27, 28, 36]
+COMB_ROW_A = [11, 14, 16, 17]   # F07–F12 常見方軸 11/14/17/19/22/27，DD 16/20
+COMB_ROW_B = [19, 20, 22, 27]
 SLOT_DEPTH = 16.0
 COMB_T = 4.0
 COMB_RIB = 6.0
@@ -89,7 +89,7 @@ POST_X, POST_Y = 10.0, 14.0
 FOOT_T = 3.0
 
 # 方孔深度探針與跨橋
-PROBE_W, PROBE_T = 8.0, 4.0     # 探針截面（可進 9 方孔）
+PROBE_W, PROBE_T = 10.0, 4.0    # 探針截面（可進 11 方孔）
 PROBE_MAX_MM = 60               # 最大可量深度
 BRIDGE_L, BRIDGE_W, BRIDGE_T = 110.0, 20.0, 5.0
 PROBE_SLOT_CLR = 1.2            # 跨橋導槽的總間隙（每邊 0.6）
@@ -369,8 +369,7 @@ def make_probe_bridge():
 
 
 PARTS = [
-    ("pcd_bar_small", lambda: make_pcd_bar(PCD_SMALL_POS, PCD_SMALL_NEG)),
-    ("pcd_bar_large", lambda: make_pcd_bar(PCD_LARGE, [])),
+    ("pcd_bar", lambda: make_pcd_bar(PCD_LIST, [])),
     ("cone_pin", make_cone_pin),
     ("thread_gauge", make_thread_gauge),
     ("stem_comb", make_stem_comb),
