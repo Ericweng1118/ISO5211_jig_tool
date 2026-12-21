@@ -35,7 +35,10 @@ from FreeCAD import Vector
 HOLE_CLR = 0.6      # 圓孔放大量（FDM 孔通常印小）
 SLOT_CLR = 0.5      # 梳規槽寬放大量（再大會分不出 16/17）
 FIT_CLR = 0.6       # 游標套立柱的單邊間隙
-ENGRAVE = 0.6       # 刻字/刻線深度
+ENGRAVE = 1.0       # 刻字深度
+STROKE = 0.18       # 刻字筆畫寬 / 字高（字高 5.5 以上時筆畫約 1 mm，0.4 噴嘴印得清楚）
+TICK_W, TICK_D = 0.5, 0.6   # 1 mm 細刻線的寬與深（再寬相鄰刻線會連在一起）
+TICK_MAJOR_W = 0.9          # 5、10 mm 刻線超出細刻線的部分加粗，深度同刻字
 
 # PCD 孔距尺
 PCD_LIST = [("F07", 70), ("F10", 102), ("F12", 125)]   # 全部在基準孔同一側
@@ -60,7 +63,7 @@ STEP_LEN = 6.0
 THROUGH_STEPS = [("8", 8.8), ("10", 10.8), ("12", 13.3)]
 
 # 孔距滑尺
-RULE_L, RULE_W, RULE_T = 205.0, 36.0, 6.0
+RULE_L, RULE_W, RULE_T = 205.0, 40.0, 6.0
 RULE_SLOT_START, RULE_SLOT_END = 18.0, 182.0   # 滑槽範圍（距固定孔中心）
 
 # 楔形量規：開口端最寬，往內收窄
@@ -85,7 +88,7 @@ COMB_RIB = 6.0
 # 深度尺
 RULER_H = 80.0
 RULER_MAX_MM = 75
-POST_X, POST_Y = 10.0, 14.0
+POST_X, POST_Y = 10.0, 18.0   # 立柱加寬，放得下 7 mm 高的數字
 FOOT_T = 3.0
 
 # 方孔深度探針與跨橋
@@ -105,12 +108,14 @@ SEGS = {
 
 def _seg_rects(ch, h):
     """回傳 (u, v, du, dv) 列表，u 向右、v 向上，原點在字左下。"""
-    w, t = 0.6 * h, 0.16 * h
+    w, t = 0.6 * h, STROKE * h
     r = {
         "a": (0, h - t, w, t), "b": (w - t, h / 2, t, h / 2), "c": (w - t, 0, t, h / 2),
         "d": (0, 0, w, t), "e": (0, 0, t, h / 2), "f": (0, h / 2, t, h / 2),
         "g": (0, h / 2 - t / 2, w, t),
     }
+    if ch == "1":                 # 1 置中，字距才平均
+        return [((w - t) / 2, 0, t, h)]
     return [r[s] for s in SEGS[ch]]
 
 
@@ -138,6 +143,20 @@ def engrave_text(s, h, plane, u0, v0, face, depth=ENGRAVE, center=True):
     return boxes
 
 
+def tick(plane, pos, edge, ln, face, minor, direction=1):
+    """一條刻線。pos 為刻度位置，從 edge 往 direction 長 ln。
+    前 minor 長度用細線，超出的部分（5、10 mm 刻線）加粗加深。"""
+    def box(a, b, w, d):
+        lo = edge + a if direction > 0 else edge - b
+        if plane == "xy":
+            return Part.makeBox(w, b - a, d + 0.05, Vector(pos - w / 2, lo, face - d))
+        return Part.makeBox(d + 0.05, b - a, w, Vector(face - d, lo, pos - w / 2))
+    cs = [box(-0.01, min(ln, minor + 0.4), TICK_W, TICK_D)]
+    if ln > minor + 0.4:
+        cs.append(box(minor + 0.4, ln, TICK_MAJOR_W, ENGRAVE))
+    return cs
+
+
 def fuse_all(shapes):
     if len(shapes) == 1:
         return shapes[0]
@@ -153,14 +172,14 @@ def cut_all(base, cutters):
 # ---------------------------------------------------------------- 零件
 def make_pcd_bar(pos_list, neg_list):
     xs = [p for _, p in pos_list] + [-p for _, p in neg_list] + [0]
-    x0, x1 = min(xs) - 10, max(xs) + 10
+    x0, x1 = min(xs) - 10, max(xs) + 12
     bar = Part.makeBox(x1 - x0, BAR_W, BAR_T, Vector(x0, 0, 0))
     r = (PIN_SHANK_D + HOLE_CLR) / 2
     cutters = []
     labels = [("0", 0)] + list(pos_list) + [(n, -p) for n, p in neg_list]
     for name, x in labels:
         cutters.append(Part.makeCylinder(r, BAR_T + 2, Vector(x, BAR_HOLE_Y, -1)))
-        cutters += engrave_text(name, 5.0, "xy", x, BAR_HOLE_Y + 11.0, BAR_T)
+        cutters += engrave_text(name, 8.0, "xy", x, BAR_HOLE_Y + 11.6, BAR_T)
     return cut_all(bar, cutters)
 
 
@@ -199,13 +218,13 @@ def make_thread_gauge(steps=None, mark_hole=False):
         z += STEP_LEN
     g = fuse_all(parts)
     label = " ".join(n for n, _ in steps)   # 由尖端到底部
-    cut = engrave_text(label, 4.0, "xy", 21.0, cy - 2.0, tag_t, center=False)
+    cut = engrave_text(label, 7.5, "xy", 21.0, cy - 3.75, tag_t, center=False)
     if mark_hole:   # 通孔規：握把尾端開一個 Ø6 圓孔做區別
         cut.append(Part.makeCylinder(3.0, tag_t + 2, Vector(tag_l - 6.0, cy, -1)))
     return cut_all(g, cut)
 
 
-def _ticks_x(x0, x1, y_edge, direction, top, every_label=10, label_off=6.0, label_h=3.5, offset=0.0):
+def _ticks_x(x0, x1, y_edge, direction, top, every_label=20, label_off=8.2, label_h=6.0, offset=0.0):
     """沿 x 方向的 mm 刻度。y_edge 為刻線起點的邊，direction=+1 往 +y 長、-1 往 -y 長。
     刻度數值 = (x - x0) + offset。"""
     cs = []
@@ -214,8 +233,7 @@ def _ticks_x(x0, x1, y_edge, direction, top, every_label=10, label_off=6.0, labe
         x = x0 + i
         v = i + offset
         ln = 4.0 if v % 10 == 0 else (2.8 if v % 5 == 0 else 1.6)
-        y = y_edge if direction > 0 else y_edge - ln
-        cs.append(Part.makeBox(0.5, ln, ENGRAVE + 0.05, Vector(x - 0.25, y, top - ENGRAVE)))
+        cs += tick("xy", x, y_edge, ln, top, 1.6, direction)
         if v % every_label == 0:
             cs += engrave_text(str(int(v)), label_h, "xy", x, y_edge + direction * label_off, top)
     return cs
@@ -225,7 +243,7 @@ def make_hole_rule():
     """固定孔在 x=0，另一支錐銷在滑槽中移動，讀滑槽旁刻度 = 兩孔中心距。"""
     x0 = -12.0
     bar = Part.makeBox(RULE_L, RULE_W, RULE_T, Vector(x0, 0, 0))
-    cy = 16.0
+    cy = 19.0
     r = (PIN_SHANK_D + HOLE_CLR) / 2
     cut = [Part.makeCylinder(r, RULE_T + 2, Vector(0, cy, -1))]
     sl = RULE_SLOT_END - RULE_SLOT_START
@@ -233,9 +251,9 @@ def make_hole_rule():
     cut.append(Part.makeCylinder(r, RULE_T + 2, Vector(RULE_SLOT_START, cy, -1)))
     cut.append(Part.makeCylinder(r, RULE_T + 2, Vector(RULE_SLOT_END, cy, -1)))
     # 滑槽上緣刻度（中心距），起點取整 20
-    cut += _ticks_x(20.0, RULE_SLOT_END - 2, cy + r + 0.3, +1, RULE_T, offset=20.0, label_off=7.5)
+    cut += _ticks_x(20.0, RULE_SLOT_END - 2, cy + r + 0.3, +1, RULE_T, offset=20.0)
     # 下緣直尺 0–190（量外形尺寸，0 在尺的左端）
-    cut += _ticks_x(x0 + 3.0, x0 + 3.0 + 190, 0.0, +1, RULE_T, offset=0.0, label_off=6.5, label_h=3.0)
+    cut += _ticks_x(x0 + 3.0, x0 + 3.0 + 190, 0.0, +1, RULE_T, offset=0.0)
     return cut_all(bar, cut)
 
 
@@ -265,9 +283,9 @@ def make_taper_gauge():
         for side in (+1, -1):
             ye = cy + side * (half(x) + 0.4)
             y = ye if side > 0 else ye - ln
-            cut.append(Part.makeBox(0.5, ln, ENGRAVE + 0.05, Vector(x - 0.25, y, TAPER_T - ENGRAVE)))
+            cut.append(Part.makeBox(TICK_MAJOR_W, ln, ENGRAVE + 0.05, Vector(x - TICK_MAJOR_W / 2, y, TAPER_T - ENGRAVE)))
         if w % 5 == 0:
-            cut += engrave_text(str(w), 3.5, "xy", x, cy + half(x) + 7.5, TAPER_T)
+            cut += engrave_text(str(w), 7.0, "xy", x, cy + half(x) + 9.0, TAPER_T)
     return cut_all(plate, cut)
 
 
@@ -291,8 +309,8 @@ def make_r_gauge():
             d = R_DEPTH * R
             cyc = edge + sgn * (R - d)
             cut.append(Part.makeCylinder(R, R_T + 2, Vector(cxp, cyc, -1)))
-            ylab = edge - sgn * (d + 5.0)
-            cut += engrave_text(str(R), 4.0, "xy", cxp, ylab, R_T)
+            ylab = edge - sgn * (d + 5.3)
+            cut += engrave_text(str(R), 7.0, "xy", cxp, ylab, R_T)
             x += c + gap
     return cut_all(plate, cut)
 
@@ -302,18 +320,18 @@ def _comb_row_width(row):
 
 
 def make_stem_comb():
-    band = 7.0
+    band = 8.0
     H = SLOT_DEPTH * 2 + band * 2 + 4
     L = max(_comb_row_width(COMB_ROW_A), _comb_row_width(COMB_ROW_B))
     plate = Part.makeBox(L, H, COMB_T, Vector(0, 0, 0))
     cutters = []
-    for row, y_slot, y_lbl in ((COMB_ROW_A, -1, SLOT_DEPTH + band / 2 + 0.5),
-                               (COMB_ROW_B, H - SLOT_DEPTH, H - SLOT_DEPTH - band / 2 - 0.5)):
+    for row, y_slot, y_lbl in ((COMB_ROW_A, -1, SLOT_DEPTH + 5.1),
+                               (COMB_ROW_B, H - SLOT_DEPTH, H - SLOT_DEPTH - 5.1)):
         x = (L - _comb_row_width(row)) / 2 + COMB_RIB
         for w in row:
             sw = w + SLOT_CLR
             cutters.append(Part.makeBox(sw, SLOT_DEPTH + 1, COMB_T + 2, Vector(x, y_slot, -1)))
-            cutters += engrave_text(str(w), 4.5, "xy", x + sw / 2, y_lbl, COMB_T)
+            cutters += engrave_text(str(w), 7.0, "xy", x + sw / 2, y_lbl, COMB_T)
             x += sw + COMB_RIB
     return cut_all(plate, cutters)
 
@@ -325,9 +343,9 @@ def make_depth_ruler():
     cutters = []
     for mm in range(int(FOOT_T) + 2, RULER_MAX_MM + 1):
         ln = 5.0 if mm % 10 == 0 else (3.5 if mm % 5 == 0 else 2.0)
-        cutters.append(Part.makeBox(ENGRAVE + 0.05, ln, 0.5, Vector(POST_X - ENGRAVE, 0, mm - 0.25)))
+        cutters += tick("yz", mm, 0.0, ln, POST_X, 2.0)
         if mm % 10 == 0:
-            cutters += engrave_text(str(mm), 3.5, "yz", 9.5, mm, POST_X)
+            cutters += engrave_text(str(mm), 7.0, "yz", 11.2, mm, POST_X)
     return cut_all(body, cutters)
 
 
@@ -351,10 +369,10 @@ def make_depth_probe():
     cutters = []
     for mm in range(0, PROBE_MAX_MM + 1):
         x = BRIDGE_T + mm
-        ln = 3.2 if mm % 10 == 0 else (2.5 if mm % 5 == 0 else 1.5)
-        cutters.append(Part.makeBox(0.5, ln, ENGRAVE + 0.05, Vector(x - 0.25, -0.01, PROBE_T - ENGRAVE)))
+        ln = 3.0 if mm % 10 == 0 else (2.5 if mm % 5 == 0 else 1.5)
+        cutters += tick("xy", x, 0.0, ln, PROBE_T, 1.5)
         if mm % 10 == 0:
-            cutters += engrave_text(str(mm), 3.5, "xy", x, 5.6, PROBE_T)
+            cutters += engrave_text(str(mm), 5.5, "xy", x, 6.4, PROBE_T)
     return cut_all(body, cutters)
 
 
@@ -363,8 +381,8 @@ def make_probe_bridge():
     sw, st = PROBE_W + PROBE_SLOT_CLR, PROBE_T + PROBE_SLOT_CLR
     slot = Part.makeBox(sw, st, BRIDGE_T + 2, Vector(-sw / 2, -st / 2, -1))
     # 讀數基準線：在導槽兩側刻短線
-    marks = [Part.makeBox(0.6, 3.0, ENGRAVE + 0.05, Vector(-0.3, st / 2 + 1.0, BRIDGE_T - ENGRAVE)),
-             Part.makeBox(0.6, 3.0, ENGRAVE + 0.05, Vector(-0.3, -st / 2 - 4.0, BRIDGE_T - ENGRAVE))]
+    marks = [Part.makeBox(1.0, 3.0, ENGRAVE + 0.05, Vector(-0.5, st / 2 + 1.0, BRIDGE_T - ENGRAVE)),
+             Part.makeBox(1.0, 3.0, ENGRAVE + 0.05, Vector(-0.5, -st / 2 - 4.0, BRIDGE_T - ENGRAVE))]
     return cut_all(br, [slot] + marks)
 
 
