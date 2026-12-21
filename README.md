@@ -21,12 +21,13 @@
 2. [零件清單](#零件清單)
 3. [列印建議](#列印建議)
 4. [使用方法](#使用方法)
-5. [判讀流程與對照表](#判讀流程與對照表)
-6. [公差與限制](#公差與限制)
-7. [用 FreeCAD 修改與重新產生](#用-freecad-修改與重新產生)
-8. [參數說明](#參數說明)
-9. [ISO 5211 尺寸參考](#iso-5211-尺寸參考)
-10. [授權](#授權)
+5. [量測表單](#量測表單)
+6. [判讀流程與對照表](#判讀流程與對照表)
+7. [公差與限制](#公差與限制)
+8. [用 FreeCAD 修改與重新產生](#用-freecad-修改與重新產生)
+9. [參數說明](#參數說明)
+10. [ISO 5211 尺寸參考](#iso-5211-尺寸參考)
+11. [授權](#授權)
 
 另見：[廠商尺寸圖對照](#廠商尺寸圖對照每一欄用哪個治具)
 
@@ -39,24 +40,27 @@ ISO5211_jig_tool/
 ├── README.md
 ├── LICENSE
 ├── preview.png
-└── jig/
-    ├── ISO5211_jig.FCMacro          # 參數化 FreeCAD 巨集（原始檔）
-    └── ISO5211_jig_output/
-        ├── ISO5211_jig.FCStd        # FreeCAD 模型
-        ├── pcd_bar.stl
-        ├── cone_pin.stl
-        ├── thread_gauge.stl
-        ├── stem_comb.stl
-        ├── depth_ruler.stl
-        ├── depth_cursor.stl
-        ├── depth_probe.stl
-        ├── probe_bridge.stl
-        ├── through_gauge.stl
-        ├── hole_rule.stl
-        ├── taper_gauge.stl
-        └── r_gauge.stl
-docs/
-    └── usage_*.png                  # 使用簡圖
+├── jig/
+│   ├── ISO5211_jig.FCMacro          # 參數化 FreeCAD 巨集（原始檔）
+│   └── ISO5211_jig_output/
+│       ├── ISO5211_jig.FCStd        # FreeCAD 模型
+│       ├── pcd_bar.stl
+│       ├── cone_pin.stl
+│       ├── thread_gauge.stl
+│       ├── stem_comb.stl
+│       ├── depth_ruler.stl
+│       ├── depth_cursor.stl
+│       ├── depth_probe.stl
+│       ├── probe_bridge.stl
+│       ├── through_gauge.stl
+│       ├── hole_rule.stl
+│       ├── taper_gauge.stl
+│       └── r_gauge.stl
+├── docs/
+│   └── usage_*.png                  # 量測手法圖
+└── forms/
+    ├── ISO5211_現場量測單.xlsx       # 列印後到現場手寫，附量測手法圖
+    └── ISO5211_量測記錄表.xlsx       # 在電腦上輸入，自動判定法蘭代號與墊高
 ```
 
 STL 已經轉成建議的列印方向，可以直接放進切片軟體。
@@ -220,6 +224,15 @@ STL 已經轉成建議的列印方向，可以直接放進切片軟體。
 | K | 軸頂到壓蓋上表面的高度 | 用深度尺分別量軸頂和壓蓋上表面離安裝面的高度，兩者相減 | 4 |
 | 側視「?」 | 壓蓋上表面到安裝面的高度 | `depth_ruler`：游標臂壓在壓蓋上 | 4 |
 | 外形「?」 | 頂座的寬和高 | `hole_rule` 下緣直尺 | 7 |
+
+---
+
+## 量測表單
+
+| 檔案 | 用途 |
+|---|---|
+| [`forms/ISO5211_現場量測單.xlsx`](forms/ISO5211_現場量測單.xlsx) | 印成 A4 帶到現場手寫，每個步驟都有量測手法圖。第 1、2 頁是閥門、執行器與判定，雙面印成一張；第 3 頁是補充量測，非 ISO 頂座才需要印 |
+| [`forms/ISO5211_量測記錄表.xlsx`](forms/ISO5211_量測記錄表.xlsx) | 在電腦上輸入量測值，每列一顆閥門，自動判定法蘭代號、核對螺絲與方軸、判斷要不要墊高。PCD 判定容許差 ±2 mm 是自訂值，可以在「規格對照」頁修改 |
 
 ---
 
